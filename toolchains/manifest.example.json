@@ -1,0 +1,10 @@
+{
+  "host": "aarch64-linux-android",
+  "target": "aarch64-unknown-linux-gnu",
+  "cargo": "libcargo.so",
+  "rustc": "librustc.so",
+  "linker": "libaarch64-linux-gnu-gcc.so",
+  "sysroot": "toolchains/linux-aarch64/sysroot",
+  "dependency_mode": "offline-vendored",
+  "required_checksums": true
+}
