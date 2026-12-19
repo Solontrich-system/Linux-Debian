@@ -1,12 +1,13 @@
-# Linux Sandbox Prototype v0.9
+# Linux Sandbox Prototype
 
-This repository stores the Android ARM64 Linux Sandbox prototype source archive.
+Repository setup has started, but the project source archive is not uploaded yet.
 
-The archive is split into numbered Base64 parts under `archive/` because GitHub's text-file API does not accept binary uploads. Join the parts in numeric order, decode the Base64 data, then extract the ZIP:
+The source snapshot available for upload is v0.9. It contains the Android app, Rust JNI core, GitHub importer, project analyser, build planner, and PRoot integration.
 
-```sh
-cat archive/linux-sandbox-prototype-v0.9.zip.b64.part-* | base64 -d > linux-sandbox-prototype-v0.9.zip
-unzip linux-sandbox-prototype-v0.9.zip
-```
+Important status:
+- No APK is included.
+- No compiler bundle or Linux sysroot is included.
+- No Android build or phone test has been verified.
+- The v0.9 build worker runs under the app UID. It is not a security boundary.
 
-Project status: source prototype only. No APK, compiler bundle, or verified phone build is included. The v0.9 build worker runs under the app UID and is not a security boundary. Review `README.md` inside the extracted project before use.
+The repository currently contains this status document only. The source archive upload remains incomplete.
