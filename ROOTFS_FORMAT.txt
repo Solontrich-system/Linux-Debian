@@ -1,0 +1,6 @@
+Required import format: gzip-compressed tar archive (.tar.gz)
+Architecture: ARM64 / aarch64
+Distribution target: Debian 13 (trixie)
+Archive root must contain bin/sh, etc/os-release, etc/, and usr/.
+Do not import QCOW2, RAW, ISO, or other virtual disk images.
+The app extracts the archive into its private files directory.
