@@ -38,7 +38,11 @@ The script uses Debian's signed APT metadata and package verification.
 It creates `dist/debian-trixie-arm64-rootfs.tar.gz` and a SHA-256 file.
 The app importer expects the archive's root directory to contain `bin/sh`.
 The current importer rejects archives exceeding 2 GiB expanded data.
-Copy the generated archive to your phone and import it through the app.
+Copy both generated files to your phone:
+`debian-trixie-arm64-rootfs.tar.gz` and its `.sha256` sidecar.
+In the app, select the archive first, then select its checksum file.
+The app verifies SHA-256 before extraction and rejects oversized files.
+It checks available storage before starting extraction.
 Do not install the netinst ISO into the app's rootfs folder.
 
 ## Runtime setup
