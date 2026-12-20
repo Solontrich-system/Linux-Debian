@@ -59,6 +59,14 @@ fn to_java_string(env: &mut JNIEnv, message: String) -> jstring {
     env.new_string(message).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
+fn safe_archive_path(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && path.components().all(|component| matches!(
+            component,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        ))
+}
+
 /// Import a gzip-compressed tar archive into app-private storage.
 /// tar::Archive::unpack_in rejects entries escaping the destination directory.
 fn import_rootfs_archive(archive_path: &Path, destination: &Path) -> Result<(), String> {
@@ -93,7 +101,7 @@ fn import_rootfs_archive(archive_path: &Path, destination: &Path) -> Result<(), 
                 return Err("Rootfs archive contains too many entries.".into());
             }
             let path = entry.path().map_err(|e| format!("Invalid archive path: {e}"))?;
-            if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))) {
+            if !safe_archive_path(&path) {
                 return Err(format!("Unsafe rootfs archive path: {}", path.display()));
             }
             let kind = entry.header().entry_type();
@@ -102,7 +110,7 @@ fn import_rootfs_archive(archive_path: &Path, destination: &Path) -> Result<(), 
             }
             if kind.is_hard_link() {
                 if let Some(target) = entry.link_name().map_err(|e| format!("Invalid hard link: {e}"))? {
-                    if target.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))) {
+                    if !safe_archive_path(&target) {
                         return Err(format!("Unsafe hard-link target: {}", target.display()));
                     }
                 }
@@ -244,6 +252,19 @@ mod tests {
             memory_limit_bytes: 0,
         };
         assert!(matches!(validate_config(&cfg), Err(SandboxError::InvalidMemoryLimit)));
+    }
+
+    #[test]
+    fn accepts_normal_rootfs_archive_paths() {
+        assert!(safe_archive_path(Path::new("./usr/bin")));
+        assert!(safe_archive_path(Path::new("etc/os-release")));
+    }
+
+    #[test]
+    fn rejects_absolute_and_parent_archive_paths() {
+        assert!(!safe_archive_path(Path::new("/etc/passwd")));
+        assert!(!safe_archive_path(Path::new("../outside")));
+        assert!(!safe_archive_path(Path::new("usr/../../outside")));
     }
 
     #[test]
