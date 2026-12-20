@@ -20,6 +20,27 @@ The drive metadata records Debian 13, ARM64 and a 2 GiB configured import limit.
 The current Rust rootfs importer also enforces a 2 GiB expanded archive limit.
 Removing the app removes this private drive unless the user exports its contents.
 
+## Build a Debian 13 ARM64 rootfs
+
+The Debian netinst ISO is an installer, not an installed root filesystem.
+Build the minimal rootfs on a Debian or Ubuntu Linux computer:
+
+```sh
+sudo apt-get update
+sudo apt-get install mmdebstrap qemu-user-static binfmt-support
+chmod +x scripts/build-debian-rootfs.sh
+sudo scripts/build-debian-rootfs.sh
+```
+
+On an ARM64 Linux build host, QEMU is not needed.
+On other architectures, install QEMU user emulation and register binfmt.
+The script uses Debian's signed APT metadata and package verification.
+It creates `dist/debian-trixie-arm64-rootfs.tar.gz` and a SHA-256 file.
+The app importer expects the archive's root directory to contain `bin/sh`.
+The current importer rejects archives exceeding 2 GiB expanded data.
+Copy the generated archive to your phone and import it through the app.
+Do not install the netinst ISO into the app's rootfs folder.
+
 ## Runtime setup
 
 Run `python3 scripts/fetch-proot-android.py` on a desktop build machine.
