@@ -10,14 +10,6 @@ OUT_DIR="${ROOT}/dist"
 OUT_FILE="${OUT_DIR}/debian-trixie-arm64-rootfs.tar.gz"
 SUITE="trixie"
 MIRROR="https://deb.debian.org/debian"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/debian-arm64-rootfs.XXXXXX")"
-ROOTFS="${WORK}/rootfs"
-
-cleanup() {
-  rm -rf "${WORK}"
-}
-trap cleanup EXIT
-
 fail() {
   printf 'ERROR: %s\n' "$*" >&2
   exit 1
@@ -36,6 +28,13 @@ if [[ "$(id -u)" -ne 0 ]]; then
   fail "Run as root or install sudo."
 fi
 
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/debian-arm64-rootfs.XXXXXX")"
+ROOTFS="${WORK}/rootfs"
+cleanup() {
+  rm -rf "${WORK}"
+}
+trap cleanup EXIT
+
 mkdir -p "$OUT_DIR"
 mkdir -p "$ROOTFS"
 
@@ -48,7 +47,10 @@ printf 'Build host: %s\n' "$(uname -m)"
 # whenever package maintainer scripts need to execute ARM64 binaries.
 if [[ "$(uname -m)" != "aarch64" && "$(uname -m)" != "arm64" ]]; then
   if ! command -v qemu-aarch64-static >/dev/null 2>&1; then
-    fail "Cross-building on this host requires qemu-user-static and registered binfmt support."
+    fail "Cross-building requires qemu-user-static."
+  fi
+  if [[ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]]; then
+    fail "Register QEMU ARM64 binfmt support before cross-building."
   fi
 fi
 
