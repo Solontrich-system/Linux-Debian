@@ -52,7 +52,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        rootfsPath = File(filesDir, "rootfs")
+        val debianDrive = DebianDrive(this)
+        val driveStatus = debianDrive.create()
+        rootfsPath = debianDrive.rootfs
         // Android 10+ restricts exec from ordinary app data directories.
         // Native libraries are extracted into nativeLibraryDir and remain executable.
         prootPath = File(applicationInfo.nativeLibraryDir, "libproot.so")
@@ -71,7 +73,7 @@ class MainActivity : Activity() {
         })
 
         status = TextView(this).apply {
-            text = "Application sandbox ready · no full Debian download required"
+            text = "Debian Drive ready · ${formatBytes(driveStatus.availableBytes)} free"
             textSize = 13f
             setTextColor(0xFF9FB0C4.toInt())
             setPadding(0, 12, 0, 18)
@@ -195,6 +197,22 @@ class MainActivity : Activity() {
             }
         })
 
+        page.addView(makeButton("Inspect Debian virtual drive") {
+            try {
+                val drive = DebianDrive(this).inspect()
+                append("Debian Drive: ${if (drive.ready) "ready" else "incomplete"}")
+                append("Location: ${drive.root.absolutePath}")
+                append("Used: ${formatBytes(drive.usedBytes)}")
+                append("Android storage available: ${formatBytes(drive.availableBytes)}")
+                append("Configured drive limit: ${formatBytes(drive.configuredLimitBytes)}")
+                append("The drive uses app-private storage. It is not a separate disk partition.")
+                status.text = if (drive.ready) "Debian Drive ready" else "Debian Drive incomplete"
+            } catch (e: Exception) {
+                append("Drive check failed: ${e.message}")
+                status.text = "Drive check failed"
+            }
+        })
+
         page.addView(makeButton("Check Debian installation") {
             val result = LinuxBridge.checkRootfs(rootfsPath.absolutePath)
             append(result)
@@ -218,6 +236,15 @@ class MainActivity : Activity() {
         page.addView(ScrollView(this).apply { addView(log) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 150))
         setContentView(page)
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format("%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format("%.1f MB", mb)
+        return String.format("%.2f GB", mb / 1024.0)
     }
 
     private fun makeButton(label: String, action: () -> Unit): Button =
