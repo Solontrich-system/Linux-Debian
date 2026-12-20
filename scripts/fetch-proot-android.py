@@ -60,8 +60,19 @@ with zipfile.ZipFile(io.BytesIO(payload)) as archive:
     if loader32:
         mapping.append((loader32, "libproot-loader32.so"))
     for source, target in mapping:
+        payload = archive.read(source)
+        if len(payload) < 20 or payload[:4] != b"\\x7fELF":
+            raise SystemExit(f"{source} is not an ELF executable")
+        elf_class = payload[4]
+        machine = int.from_bytes(payload[18:20], "little")
+        expected_machine = 183 if target != "libproot-loader32.so" else 40
+        if elf_class != (2 if expected_machine == 183 else 1) or machine != expected_machine:
+            raise SystemExit(
+                f"{source} has the wrong ELF ABI: class={elf_class}, machine={machine}; "
+                f"expected ARM {'64' if expected_machine == 183 else '32'}"
+            )
         out = DEST / target
-        out.write_bytes(archive.read(source))
+        out.write_bytes(payload)
         out.chmod(0o755)
-        print(f"Installed {out}")
+        print(f"Installed verified ARM ELF: {out}")
 print(f"Fetched PRoot release {release.get('tag_name')} for arm64.")
