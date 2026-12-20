@@ -65,7 +65,7 @@ class MainActivity : Activity() {
                     }
 
                     val drive = DebianDrive(this).inspect()
-                    val requiredFree = archive.length() + MIN_IMPORT_FREE_BYTES
+                    val requiredFree = MIN_IMPORT_FREE_BYTES
                     if (drive.availableBytes < requiredFree) {
                         throw IllegalStateException(
                             "Not enough free storage. Need at least ${formatBytes(requiredFree)} before extraction."
