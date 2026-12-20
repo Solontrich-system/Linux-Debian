@@ -3,6 +3,7 @@ package dev.sandbox.linux
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.net.Uri
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
@@ -12,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
+import java.security.MessageDigest
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -22,33 +24,119 @@ class MainActivity : Activity() {
     private lateinit var loaderPath: File
     private lateinit var loader32Path: File
 
+    private var pendingRootfsArchiveUri: Uri? = null
+
     private val pickRootfsArchive = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            status.text = "Importing ARM64 Linux rootfs files..."
+            pendingRootfsArchiveUri = uri
+            append("Rootfs archive selected. Select its matching .sha256 file next.")
+            pickRootfsChecksum.launch(arrayOf("*/*"))
+        }
+    }
+
+    private val pickRootfsChecksum = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { checksumUri ->
+        val archiveUri = pendingRootfsArchiveUri
+        pendingRootfsArchiveUri = null
+        if (archiveUri != null && checksumUri != null) {
+            status.text = "Verifying Debian rootfs checksum..."
             Thread {
+                val archive = File(cacheDir, "debian-rootfs-import.tar.gz")
+                val checksum = File(cacheDir, "debian-rootfs-import.sha256")
                 try {
-                    val archive = File(cacheDir, "debian-rootfs-import.tar.gz")
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        archive.outputStream().use { output -> input.copyTo(output) }
-                    } ?: throw IllegalStateException("Unable to read selected archive")
+                    copyUriToFile(archiveUri, archive, MAX_ARCHIVE_BYTES)
+                    copyUriToFile(checksumUri, checksum, MAX_CHECKSUM_BYTES)
+                    val expected = checksum.readText(Charsets.US_ASCII)
+                        .trim().split(Regex("\\s+")).firstOrNull()
+                        ?.lowercase()
+                        ?: throw IllegalArgumentException("Checksum file is empty.")
+                    if (!expected.matches(Regex("[0-9a-f]{64}"))) {
+                        throw IllegalArgumentException("Checksum file must start with a 64-character SHA-256 hash.")
+                    }
+                    val actual = sha256(archive)
+                    if (!MessageDigest.isEqual(
+                            expected.toByteArray(Charsets.US_ASCII),
+                            actual.toByteArray(Charsets.US_ASCII)
+                        )) {
+                        throw SecurityException("SHA-256 mismatch. The rootfs archive was not imported.")
+                    }
+
+                    val drive = DebianDrive(this).inspect()
+                    val requiredFree = archive.length() + MIN_IMPORT_FREE_BYTES
+                    if (drive.availableBytes < requiredFree) {
+                        throw IllegalStateException(
+                            "Not enough free storage. Need at least ${formatBytes(requiredFree)} before extraction."
+                        )
+                    }
+
+                    runOnUiThread { status.text = "Checksum verified. Importing Debian rootfs..." }
                     val result = LinuxBridge.importRootfs(archive.absolutePath, rootfsPath.absolutePath)
-                    archive.delete()
                     runOnUiThread {
+                        append("SHA-256 verified: $actual")
                         append(result)
-                        status.text = if (result.startsWith("Debian rootfs imported")) "ARM64 Linux rootfs files ready" else "Import failed"
+                        status.text = if (result.startsWith("Debian rootfs imported")) {
+                            "Debian ARM64 rootfs imported"
+                        } else {
+                            "Rootfs import failed"
+                        }
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
                         append("Rootfs import error: ${e.message}")
-                        status.text = "Import failed"
+                        status.text = "Rootfs import failed"
                     }
+                } finally {
+                    archive.delete()
+                    checksum.delete()
                 }
             }.start()
+        } else if (archiveUri != null) {
+            append("Checksum selection cancelled. No rootfs files were installed.")
         }
     }
 
+    private fun copyUriToFile(uri: Uri, destination: File, maxBytes: Long) {
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Unable to open selected file.")
+        input.use { source ->
+            destination.outputStream().use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0L
+                while (true) {
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > maxBytes) {
+                        throw IllegalArgumentException("Selected file exceeds the allowed size.")
+                    }
+                    output.write(buffer, 0, count)
+                }
+                output.flush()
+            }
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private companion object {
+        const val MAX_ARCHIVE_BYTES = 2L * 1024L * 1024L * 1024L
+        const val MAX_CHECKSUM_BYTES = 4096L
+        const val MIN_IMPORT_FREE_BYTES = 512L * 1024L * 1024L
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -211,6 +299,11 @@ class MainActivity : Activity() {
                 append("Drive check failed: ${e.message}")
                 status.text = "Drive check failed"
             }
+        })
+
+        page.addView(makeButton("Import Debian ARM64 rootfs archive") {
+            append("Choose debian-trixie-arm64-rootfs.tar.gz. You will then choose its .sha256 file.")
+            pickRootfsArchive.launch(arrayOf("application/gzip", "application/x-gzip", "application/octet-stream", "*/*"))
         })
 
         page.addView(makeButton("Check Debian installation") {
