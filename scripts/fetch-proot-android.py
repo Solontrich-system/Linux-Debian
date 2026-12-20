@@ -61,7 +61,7 @@ with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         mapping.append((loader32, "libproot-loader32.so"))
     for source, target in mapping:
         payload = archive.read(source)
-        if len(payload) < 20 or payload[:4] != b"\\x7fELF":
+        if len(payload) < 20 or payload[:4] != b"\x7fELF":
             raise SystemExit(f"{source} is not an ELF executable")
         elf_class = payload[4]
         machine = int.from_bytes(payload[18:20], "little")
