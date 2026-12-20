@@ -6,6 +6,15 @@ The build worker fails closed and launches no imported executable.
 It does not run Cargo, rustc, linkers, build scripts, or procedural macros.
 This avoids executing untrusted repository code under the main app UID.
 
+## Rootfs import protections
+
+The Rust importer extracts into a staging directory before activation.
+It rejects parent traversal, absolute archive paths, and special device entries.
+It limits archives to 200,000 entries and 2 GiB expanded file data.
+It preserves the previous rootfs when extraction or activation fails.
+
+These checks reduce archive risks. They do not make an imported Linux userspace trusted.
+
 ## Required design before enabling builds
 
 1. Add a non-exported Android Service with `android:isolatedProcess="true"`.
@@ -21,6 +30,16 @@ This avoids executing untrusted repository code under the main app UID.
 11. Validate output files before copying them back to the main app.
 12. Add tests for malicious build scripts, archive traversal, resource exhaustion,
     process cleanup, descriptor handling, and malformed compiler output.
+
+## Required design before enabling Linux application execution
+
+1. Add a non-exported Android Service with `android:isolatedProcess="true"`.
+2. Pass only scoped rootfs, application data, output, and log descriptors.
+3. Keep imported applications away from the main app's private files.
+4. Restrict Android permissions and deny broad storage bindings.
+5. Track and terminate every child process when the app stops.
+6. Add resource controls and process supervision before exposing a launch button.
+7. Test the service on Android 10 and newer supported releases.
 
 ## Important limitations
 
