@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            status.text = "Importing Debian 13 rootfs files..."
+            status.text = "Importing ARM64 Linux rootfs files..."
             Thread {
                 try {
                     val archive = File(cacheDir, "debian-rootfs-import.tar.gz")
@@ -37,7 +37,7 @@ class MainActivity : Activity() {
                     archive.delete()
                     runOnUiThread {
                         append(result)
-                        status.text = if (result.startsWith("Debian rootfs imported")) "Debian 13 rootfs files ready" else "Import failed"
+                        status.text = if (result.startsWith("Debian rootfs imported")) "ARM64 Linux rootfs files ready" else "Import failed"
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
