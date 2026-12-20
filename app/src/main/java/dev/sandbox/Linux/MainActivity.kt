@@ -15,7 +15,6 @@ import java.io.File
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
-    private lateinit var command: EditText
     private lateinit var repositoryUrl: EditText
     private lateinit var log: TextView
     private lateinit var rootfsPath: File
@@ -180,49 +179,33 @@ class MainActivity : Activity() {
             }
         })
 
-        command = EditText(this).apply {
-            hint = "Linux executable, e.g. /usr/bin/uname"
-            setSingleLine(true)
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFF8495AA.toInt())
-            setText("/usr/bin/uname")
-        }
-        page.addView(command)
-
-        page.addView(makeButton("Import Debian 13 ARM64 files (.tar.gz)") {
-            pickRootfsArchive.launch(arrayOf("application/gzip", "application/x-gzip", "application/octet-stream", "application/x-tar"))
-        })
-        page.addView(makeButton("Check bundled Linux runtime") {
-            val message = when {
-                !prootPath.isFile -> "PRoot executable is missing from the APK native libraries."
-                !loaderPath.isFile -> "PRoot ARM64 loader is missing from the APK native libraries."
-                else -> "Bundled Android ARM64 PRoot runtime found."
+        page.addView(makeButton("Check bundled PRoot runtime package") {
+            val missing = buildList {
+                if (!prootPath.isFile || !prootPath.canExecute()) add("libproot.so")
+                if (!loaderPath.isFile || !loaderPath.canExecute()) add("libproot-loader.so")
             }
-            append(message)
+            if (missing.isEmpty()) {
+                append("PRoot ARM64 executable and loader found in nativeLibraryDir.")
+                append("Execution remains disabled until isolated-service integration.")
+                status.text = "PRoot package found · launch disabled"
+            } else {
+                append("PRoot package incomplete. Missing: ${missing.joinToString()}")
+                append("Run scripts/fetch-proot-android.py on your build machine.")
+                status.text = "PRoot runtime files missing"
+            }
         })
+
         page.addView(makeButton("Check Debian installation") {
             val result = LinuxBridge.checkRootfs(rootfsPath.absolutePath)
             append(result)
-            status.text = if (result.startsWith("Rootfs ready")) "Debian 13 ARM64 ready" else "Debian not ready"
+            status.text = if (result.startsWith("Rootfs ready")) "Linux rootfs ready" else "Linux rootfs not ready"
         })
-        page.addView(makeButton("Run Debian ARM64 test (uname -m)") {
-            status.text = "Testing Debian ARM64 execution..."
-            Thread {
-                val result = LinuxBridge.testUname(prootPath.absolutePath, rootfsPath.absolutePath)
-                runOnUiThread {
-                    append(result)
-                    status.text = if (result.startsWith("PASS:")) "Debian ARM64 test passed" else "Debian ARM64 test failed"
-                }
-            }.start()
-        })
-        page.addView(makeButton("Start application") {
-            val result = LinuxBridge.start(prootPath.absolutePath, rootfsPath.absolutePath, command.text.toString().trim())
-            append(result)
-            status.text = if (result.startsWith("Started")) "Process started" else "Launch failed"
-        })
-        page.addView(makeButton("Stop application") {
-            append(LinuxBridge.stop())
-            status.text = "Stopped"
+
+        page.addView(TextView(this).apply {
+            text = "Linux application launch is disabled. The next milestone adds an isolated Android service."
+            textSize = 13f
+            setTextColor(0xFFFFC66D.toInt())
+            setPadding(4, 12, 4, 12)
         })
 
         log = TextView(this).apply {
