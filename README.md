@@ -10,6 +10,16 @@ This repository contains the Android ARM64 Linux sandbox prototype.
 - PRoot ARM64 packaging helper.
 - Rootfs archive import and validation.
 
+## Debian virtual drive
+
+The app creates a private virtual drive at `filesDir/drives/debian-arm64`.
+It contains separate folders for the Debian rootfs, imported apps, downloads and cache.
+This is an app-managed directory, not a partition or mounted disk image.
+Android manages the physical storage and reports available space.
+The drive metadata records Debian 13, ARM64 and a 2 GiB configured import limit.
+The current Rust rootfs importer also enforces a 2 GiB expanded archive limit.
+Removing the app removes this private drive unless the user exports its contents.
+
 ## Runtime setup
 
 Run `python3 scripts/fetch-proot-android.py` on a desktop build machine.
