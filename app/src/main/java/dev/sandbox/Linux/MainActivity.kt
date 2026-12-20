@@ -135,7 +135,7 @@ class MainActivity : Activity() {
     private companion object {
         const val MAX_ARCHIVE_BYTES = 2L * 1024L * 1024L * 1024L
         const val MAX_CHECKSUM_BYTES = 4096L
-        const val MIN_IMPORT_FREE_BYTES = 512L * 1024L * 1024L
+        const val MIN_IMPORT_FREE_BYTES = 2L * 1024L * 1024L * 1024L + 256L * 1024L * 1024L
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
