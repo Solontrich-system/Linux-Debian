@@ -3,8 +3,6 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Architecture { Aarch64, X86_64, Arm32, Unknown }
@@ -64,50 +62,106 @@ fn to_java_string(env: &mut JNIEnv, message: String) -> jstring {
 /// Import a gzip-compressed tar archive into app-private storage.
 /// tar::Archive::unpack_in rejects entries escaping the destination directory.
 fn import_rootfs_archive(archive_path: &Path, destination: &Path) -> Result<(), String> {
+    const MAX_ENTRIES: usize = 200_000;
+    const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
     if !archive_path.is_file() {
         return Err("Rootfs archive file does not exist.".into());
     }
-    if destination.exists() {
-        fs::remove_dir_all(destination)
-            .map_err(|e| format!("Could not clear old rootfs: {e}"))?;
+    if destination.exists() && !destination.is_dir() {
+        return Err("Rootfs destination exists and is not a directory.".into());
     }
-    fs::create_dir_all(destination)
-        .map_err(|e| format!("Could not create rootfs directory: {e}"))?;
 
-    let input = File::open(archive_path)
-        .map_err(|e| format!("Could not open archive: {e}"))?;
-    let decoder = flate2::read::GzDecoder::new(input);
-    let mut archive = tar::Archive::new(decoder);
-    archive.unpack_in(destination)
-        .map_err(|e| format!("Rootfs extraction failed: {e}"))?;
+    let staging = destination.with_extension("rootfs-staging");
+    let backup = destination.with_extension("rootfs-backup");
+    if staging.exists() { fs::remove_dir_all(&staging).map_err(|e| e.to_string())?; }
+    if backup.exists() { fs::remove_dir_all(&backup).map_err(|e| e.to_string())?; }
+    fs::create_dir_all(&staging).map_err(|e| format!("Could not create staging directory: {e}"))?;
 
-    // Accept either root-level paths or a single wrapper directory.
-    let root = if destination.join("bin/sh").exists() {
-        destination.to_path_buf()
-    } else {
-        let mut candidate = None;
-        for entry in fs::read_dir(destination).map_err(|e| e.to_string())? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            if path.is_dir() && path.join("bin/sh").exists() {
-                candidate = Some(path);
-                break;
+    let result = (|| -> Result<(), String> {
+        let input = File::open(archive_path).map_err(|e| format!("Could not open archive: {e}"))?;
+        let decoder = flate2::read::GzDecoder::new(input);
+        let mut archive = tar::Archive::new(decoder);
+
+        let entries = archive.entries().map_err(|e| format!("Invalid tar archive: {e}"))?;
+        let mut count = 0usize;
+        let mut total = 0u64;
+        for item in entries {
+            let entry = item.map_err(|e| format!("Invalid tar entry: {e}"))?;
+            count += 1;
+            if count > MAX_ENTRIES {
+                return Err("Rootfs archive contains too many entries.".into());
+            }
+            let path = entry.path().map_err(|e| format!("Invalid archive path: {e}"))?;
+            if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))) {
+                return Err(format!("Unsafe rootfs archive path: {}", path.display()));
+            }
+            let kind = entry.header().entry_type();
+            if !(kind.is_file() || kind.is_dir() || kind.is_symlink() || kind.is_hard_link()) {
+                return Err(format!("Unsupported special file in rootfs archive: {}", path.display()));
+            }
+            if kind.is_hard_link() {
+                if let Some(target) = entry.link_name().map_err(|e| format!("Invalid hard link: {e}"))? {
+                    if target.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))) {
+                        return Err(format!("Unsafe hard-link target: {}", target.display()));
+                    }
+                }
+            }
+            total = total.saturating_add(entry.size());
+            if total > MAX_UNPACKED_BYTES {
+                return Err("Rootfs archive exceeds the 2 GiB expanded-size limit.".into());
             }
         }
-        if let Some(wrapper) = candidate {
-            let staging = destination.with_extension("rootfs-staging");
-            if staging.exists() { fs::remove_dir_all(&staging).map_err(|e| e.to_string())?; }
-            fs::rename(&wrapper, &staging).map_err(|e| e.to_string())?;
-            fs::remove_dir_all(destination).map_err(|e| e.to_string())?;
-            fs::rename(&staging, destination).map_err(|e| e.to_string())?;
-            destination.to_path_buf()
-        } else {
-            return Err("Archive extracted, but /bin/sh was not found. Check the Debian rootfs archive.".into());
-        }
-    };
 
-    if !root.join("etc").is_dir() || !root.join("usr").is_dir() {
-        return Err("Rootfs is incomplete. Expected /etc and /usr.".into());
+        let input = File::open(archive_path).map_err(|e| format!("Could not reopen archive: {e}"))?;
+        let decoder = flate2::read::GzDecoder::new(input);
+        let mut archive = tar::Archive::new(decoder);
+        archive.unpack_in(&staging).map_err(|e| format!("Rootfs extraction failed: {e}"))?;
+
+        let root = if staging.join("bin/sh").exists() {
+            staging.clone()
+        } else {
+            let mut candidate = None;
+            for entry in fs::read_dir(&staging).map_err(|e| e.to_string())? {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.is_dir() && path.join("bin/sh").exists() {
+                    if candidate.is_some() {
+                        return Err("Archive contains multiple possible rootfs directories.".into());
+                    }
+                    candidate = Some(path);
+                }
+            }
+            candidate.ok_or_else(|| "Archive extracted, but /bin/sh was not found.".to_string())?
+        };
+
+        if !root.join("etc").is_dir() || !root.join("usr").is_dir() {
+            return Err("Rootfs is incomplete. Expected /etc and /usr.".into());
+        }
+
+        if root != staging {
+            let normalized = destination.with_extension("rootfs-normalized");
+            if normalized.exists() { fs::remove_dir_all(&normalized).map_err(|e| e.to_string())?; }
+            fs::rename(&root, &normalized).map_err(|e| e.to_string())?;
+            fs::remove_dir_all(&staging).map_err(|e| e.to_string())?;
+            fs::rename(&normalized, &staging).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
     }
+
+    if destination.exists() {
+        fs::rename(destination, &backup).map_err(|e| format!("Could not preserve previous rootfs: {e}"))?;
+    }
+    if let Err(error) = fs::rename(&staging, destination) {
+        if backup.exists() { let _ = fs::rename(&backup, destination); }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!("Could not activate imported rootfs: {error}"));
+    }
+    if backup.exists() { let _ = fs::remove_dir_all(&backup); }
     Ok(())
 }
 
@@ -156,110 +210,25 @@ pub extern "system" fn Java_dev_sandbox_linux_LinuxBridge_checkRootfs(
 #[no_mangle]
 pub extern "system" fn Java_dev_sandbox_linux_LinuxBridge_start(
     mut env: JNIEnv, _class: JClass,
-    proot_j: JString, rootfs_j: JString, executable_j: JString
+    _proot_j: JString, _rootfs_j: JString, _executable_j: JString
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let proot = java_string(&mut env, proot_j)?;
-        let rootfs = java_string(&mut env, rootfs_j)?;
-        let executable = java_string(&mut env, executable_j)?;
-
-        if !Path::new(&proot).is_file() { return Err("PRoot binary is missing.".into()); }
-        if !Path::new(&rootfs).join("bin/sh").exists() { return Err("Debian rootfs is not ready.".into()); }
-        if !executable.starts_with('/') { return Err("Executable path must be absolute.".into()); }
-
-        let mut guard = CHILD.lock().map_err(|_| "Process lock poisoned".to_string())?;
-        if let Some(child) = guard.as_mut() {
-            match child.try_wait() {
-                Ok(None) => return Err("An application is already running.".into()),
-                _ => { *guard = None; }
-            }
-        }
-
-        // PRoot provides userspace compatibility, not a hostile-code security boundary.
-        let child = Command::new(&proot)
-            .arg("-0").arg("-r").arg(&rootfs)
-            .arg("-w").arg("/root")
-            .arg("-b").arg("/dev")
-            .arg("-b").arg("/proc")
-            .arg(executable)
-            .env("HOME", "/root")
-            .env("TMPDIR", "/tmp")
-            .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-            .env("TERM", "xterm-256color")
-            .env("PROOT_LOADER", Path::new(&proot).with_file_name("libproot-loader.so"))
-            .env("PROOT_LOADER_32", Path::new(&proot).with_file_name("libproot-loader32.so"))
-            .env("PROOT_TMP_DIR", std::env::temp_dir())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Could not start PRoot: {e}"))?;
-
-        *guard = Some(child);
-        Ok("Started Linux application process.".into())
-    })();
-    to_java_string(&mut env, result.unwrap_or_else(|e| format!("Launch failed: {e}")))
+    to_java_string(&mut env,
+        "Launch blocked: PRoot execution needs the isolated Android runtime service. No imported Linux app was started.".to_string())
 }
-
 
 #[no_mangle]
 pub extern "system" fn Java_dev_sandbox_linux_LinuxBridge_testUname(
-    mut env: JNIEnv, _class: JClass, proot_j: JString, rootfs_j: JString
+    mut env: JNIEnv, _class: JClass, _proot_j: JString, _rootfs_j: JString
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let proot = java_string(&mut env, proot_j)?;
-        let rootfs = java_string(&mut env, rootfs_j)?;
-        if !Path::new(&proot).is_file() {
-            return Err("PRoot binary is missing.".into());
-        }
-        if !Path::new(&rootfs).join("bin/sh").exists() {
-            return Err("Debian rootfs is not ready.".into());
-        }
-
-        let output = Command::new(&proot)
-            .arg("-0").arg("-r").arg(&rootfs)
-            .arg("-b").arg("/dev")
-            .arg("-b").arg("/proc")
-            .arg("/usr/bin/uname").arg("-m")
-            .env("HOME", "/root")
-            .env("PATH", "/usr/bin:/bin")
-            .env("TERM", "xterm-256color")
-            .env("PROOT_LOADER", Path::new(&proot).with_file_name("libproot-loader.so"))
-            .env("PROOT_LOADER_32", Path::new(&proot).with_file_name("libproot-loader32.so"))
-            .env("PROOT_TMP_DIR", std::env::temp_dir())
-            .output()
-            .map_err(|e| format!("Could not execute PRoot: {e}"))?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if !output.status.success() {
-            return Err(format!("uname test failed ({}): {}", output.status, stderr));
-        }
-        if stdout != "aarch64" {
-            return Err(format!("Unexpected Debian architecture: {stdout}. Expected aarch64."));
-        }
-        Ok(format!("PASS: Debian executed /usr/bin/uname -m and reported {stdout}."))
-    })();
-    to_java_string(&mut env, result.unwrap_or_else(|e| format!("TEST FAILED: {e}")))
+    to_java_string(&mut env,
+        "Runtime test blocked: PRoot execution is not enabled before isolated-service integration.".to_string())
 }
 
 #[no_mangle]
 pub extern "system" fn Java_dev_sandbox_linux_LinuxBridge_stop(
     mut env: JNIEnv, _class: JClass
 ) -> jstring {
-    let result = match CHILD.lock() {
-        Ok(mut guard) => match guard.as_mut() {
-            Some(child) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                *guard = None;
-                "Application stopped.".to_string()
-            }
-            None => "No tracked application process.".to_string(),
-        },
-        Err(_) => "Process lock poisoned.".to_string(),
-    };
-    to_java_string(&mut env, result)
+    to_java_string(&mut env, "No Linux process was started. Runtime execution remains disabled.".to_string())
 }
 
 #[cfg(test)]
