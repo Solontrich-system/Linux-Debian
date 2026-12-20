@@ -5,41 +5,44 @@ This repository contains the Android ARM64 Linux sandbox prototype.
 ## Included
 
 - Android application and launcher activity.
-- GitHub repository importer.
-- Project compatibility analyser.
+- GitHub repository importer and static compatibility analyser.
 - Rust build planning and JNI core.
-- PRoot setup scripts and toolchain manifest examples.
+- PRoot ARM64 packaging helper.
+- Rootfs archive import and validation.
+
+## Runtime setup
+
+Run `python3 scripts/fetch-proot-android.py` on a desktop build machine.
+The helper verifies the downloaded archive checksum and ELF architecture.
+Gradle packages PRoot and its loader through `jniLibs/arm64-v8a`.
+The app expects the files inside Android's native library directory.
+
+Import a compatible ARM64 Linux rootfs archive through the app interface.
+The Rust importer stages extraction before replacing an existing rootfs.
+It rejects unsafe paths and special device entries.
+It limits archives to 200,000 entries and 2 GiB expanded data.
 
 ## Current status
 
 - Source code is present in this repository.
 - No APK is included.
-- No production Linux ARM64 compiler bundle is included.
-- No Linux ARM64 sysroot is included.
 - No successful Android build or device test is claimed.
+- PRoot binaries are generated locally and are not committed.
+- Native Linux application execution remains disabled.
+- An isolated Android service is still required before execution.
 - Native Linux GUI application display is not implemented.
 - Wasmi execution is separate from native Linux ELF execution.
 
-## Build safety
+## Security
 
-The previous build worker executed imported Cargo projects under the app UID.
-That exposed app-private data to repository build scripts and procedural macros.
-
-The build worker now fails closed. It does not launch Cargo, rustc, linkers,
-build scripts, procedural macros, or other imported executables.
-
-Do not enable native builds until a dedicated isolated service exists.
-Pass source archives and outputs through narrowly scoped file descriptors.
-Do not grant the isolated process broad access to app-private directories.
-Apply CPU, memory, process-count, disk, time, and output limits.
-Treat PRoot as a compatibility layer, not a security boundary.
-
+PRoot provides userspace compatibility through ptrace.
+It is not a strong security boundary against hostile native applications.
+Do not run imported application code inside the main app process.
+Do not enable builds until the isolated build worker is implemented.
 See [SECURITY.md](SECURITY.md) for the required isolation design.
 
-## Target architecture
+## Rust build target
 
-The intended build output is Linux ARM64 GNU userspace
-(`aarch64-unknown-linux-gnu`), not Android/Bionic executables.
-
-The compiler host, linker, and sysroot must match the selected Linux target.
-Android ARM64 native libraries are not interchangeable with Linux ARM64 tools.
+The intended output is Linux ARM64 GNU userspace: `aarch64-unknown-linux-gnu`.
+The compiler host, linker, and sysroot must match the selected target.
+Android ARM64 and Linux ARM64 executables use different C library environments.
